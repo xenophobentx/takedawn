@@ -117,12 +117,15 @@ fi
 say "Installing to $install_dir ..."
 mkdir -p "$install_dir"
 # replace the game's files in place; the disc files, saves and settings live elsewhere
-rm -rf "$install_dir/burnout3" "$install_dir/lib" "$install_dir/LAUNCH-STEAM-FRAME.sh" "$install_dir/steam"
-for item in burnout3 lib LAUNCH-STEAM-FRAME.sh README.txt LICENSE THIRD_PARTY_NOTICES.md BUILD-INFO.txt; do
+rm -rf "$install_dir/burnout3" "$install_dir/lib" "$install_dir/LAUNCH-STEAM-FRAME.sh" "$install_dir/start-takedawn.sh" "$install_dir/steam"
+for item in burnout3 lib README.txt LICENSE THIRD_PARTY_NOTICES.md BUILD-INFO.txt; do
     [[ -e "$here/app/$item" ]] && cp -r "$here/app/$item" "$install_dir/$item"
 done
+# the launcher gets its own name: the devkit title runs a file called LAUNCH-STEAM-FRAME.sh, and
+# Steam Input can tie an entry to that one by name and stop at a controller layout prompt
+cp "$here/app/LAUNCH-STEAM-FRAME.sh" "$install_dir/start-takedawn.sh"
 cp -r "$here/steam" "$install_dir/steam"
-chmod +x "$install_dir/burnout3" "$install_dir/LAUNCH-STEAM-FRAME.sh"
+chmod +x "$install_dir/burnout3" "$install_dir/start-takedawn.sh"
 
 # ---- your disc -----------------------------------------------------------------
 disc_dest="$data_dir/Burnout 3 Takedown"
@@ -140,7 +143,7 @@ fi
 
 # ---- the library entry ---------------------------------------------------------
 say "Adding $name to the Steam library (Steam restarts for a moment) ..."
-python3 "$install_dir/steam/steam_shortcut.py" add "$name" "$install_dir/LAUNCH-STEAM-FRAME.sh" "$install_dir" \
+python3 "$install_dir/steam/steam_shortcut.py" add "$name" "$install_dir/start-takedawn.sh" "$install_dir" \
     --vr --compat SteamLinuxRuntime_4-arm64 --refresh 120 --eye 2160
 
 cat <<EOF
