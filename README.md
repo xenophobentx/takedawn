@@ -22,6 +22,10 @@
   <a href="CHANGELOG.md">What's new in 0.3.1</a>
 </p>
 
+<p align="center">
+  <a href="https://reversedwithai.com/p/burnout-3-takedawn-xbox-recomp-claude"><img src="https://reversedwithai.com/badge.svg" alt="Listed on Reversed with AI"></a>
+</p>
+
 > [!IMPORTANT]
 > Takedawn is an unofficial, non-commercial fan project. It is not affiliated
 > with, endorsed by or sponsored by Electronic Arts, Criterion Games or
