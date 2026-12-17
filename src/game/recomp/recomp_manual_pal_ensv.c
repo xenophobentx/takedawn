@@ -16,16 +16,20 @@
 #include "../hirefresh.h"
 
 /* Custom music (BO-108, BO-230): NTSC-U sub_001D0554, sub_0030211F,
- * sub_001537C0, sub_00155420. */
+ * sub_001537C0, sub_00155420, sub_00155D60, sub_00152F30. */
 extern void sub_001D0914_gen(void);
 extern void sub_003024BF_gen(void);
 extern void sub_00153B00_gen(void);
 extern void sub_00155760_gen(void);
+extern void sub_001560A0_gen(void);
+extern void sub_00153270_gen(void);
 
 void sub_001D0914(void) { bo3_soundtrack_open_song(sub_001D0914_gen); }   /* NTSC-U sub_001D0554 */
 void sub_003024BF(void) { bo3_soundtrack_create_decoder(sub_003024BF_gen); }   /* NTSC-U sub_0030211F */
 void sub_00153B00(void) { bo3_soundtrack_start_track(sub_00153B00_gen); }   /* NTSC-U sub_001537C0 */
 void sub_00155760(void) { bo3_soundtrack_start_source(sub_00155760_gen); }   /* NTSC-U sub_00155420 */
+void sub_001560A0(void) { bo3_soundtrack_next_song(sub_001560A0_gen); }   /* NTSC-U sub_00155D60 */
+void sub_00153270(void) { bo3_soundtrack_music_frame(sub_00153270_gen); }   /* NTSC-U sub_00152F30 */
 
 /* DirectSound's "voice done" (BO-173): NTSC-U sub_002FAAEF. */
 extern void sub_002FAE8F_gen(void);

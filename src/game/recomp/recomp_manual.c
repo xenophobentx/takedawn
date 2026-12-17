@@ -100,6 +100,8 @@ extern void sub_001D0554_gen(void);
 extern void sub_0030211F_gen(void);
 extern void sub_001537C0_gen(void);
 extern void sub_00155420_gen(void);
+extern void sub_00155D60_gen(void);
+extern void sub_00152F30_gen(void);
 
 void sub_001D0554(void) { bo3_soundtrack_open_song(sub_001D0554_gen); }
 void sub_0030211F(void) { bo3_soundtrack_create_decoder(sub_0030211F_gen); }
@@ -109,6 +111,11 @@ void sub_001537C0(void) { bo3_soundtrack_start_track(sub_001537C0_gen); }
 /* The title's "start the music of the source chosen" (BO-230): the one place
  * the chosen soundtrack is read, and the one place a start switches it. */
 void sub_00155420(void) { bo3_soundtrack_start_source(sub_00155420_gen); }
+/* The mix with EA GAMES TRAX: the player's "ask for song n", drawn at a
+ * song's end, and the music manager's update, where a change is put in
+ * place at the next frame. */
+void sub_00155D60(void) { bo3_soundtrack_next_song(sub_00155D60_gen); }
+void sub_00152F30(void) { bo3_soundtrack_music_frame(sub_00152F30_gen); }
 
 /* DirectSound's "voice done" (BO-173, ../dsound_notify.c): a voice whose
  * done notification still waits for the DPC is not queued twice. */

@@ -64,6 +64,19 @@ int main(void)
     CHECK(bo3_start_step(&st, 0, target, &src) == BO3_START_REMEMBER && src == 0);
     CHECK(s_asked == 0);
 
+    /* The mix: every song as likely as any other. */
+    CHECK(!bo3_mix_pick_custom(0, 0, 44) && !bo3_mix_pick_custom(123456, -1, 44));   /* no songs: never */
+    CHECK(bo3_mix_pick_custom(7, 3, 0));                                             /* no EA songs: always */
+    CHECK(bo3_mix_pick_custom(0, 10, 44) && bo3_mix_pick_custom(9, 10, 44));           /* r % 54 < 10 */
+    CHECK(!bo3_mix_pick_custom(10, 10, 44) && !bo3_mix_pick_custom(53, 10, 44));
+    CHECK(bo3_mix_pick_custom(54, 10, 44) && bo3_mix_pick_custom(0xFFFFFFFFu, 500, 44) == (0xFFFFFFFFu % 544u < 500u));
+    {
+        unsigned r, hits = 0;
+        for (r = 0; r < 54u * 100u; r++)
+            hits += (unsigned)bo3_mix_pick_custom(r, 10, 44);
+        CHECK(hits == 10u * 100u);                                                   /* 10 in 54, exactly */
+    }
+
     printf("start: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

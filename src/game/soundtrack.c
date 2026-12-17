@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "recomp_types.h"
 #include "platform/recomp_env.h"
@@ -54,8 +55,48 @@ extern void BO3_SUB(sub_001D2919, sub_001D2C39, sub_001D2CD9)(void);
 #define OBJ_VTABLE  0x10u
 
 #define SLOTS 8
-static struct { int used; xst_stream *stream; } s_slot[SLOTS];
+static struct {
+    int used;
+    xst_stream *stream;
+    int popup;                            /* the EA TRAX pop-up is still to show (below) */
+    uint16_t title[XST_NAME_UNITS], artist[XST_NAME_UNITS], album[XST_NAME_UNITS];
+} s_slot[SLOTS];
 static volatile int s_on;
+
+/* ── the EA TRAX pop-up ────────────────────────────────────────────── */
+
+/*
+ * For its own tracks the title shows the song's name, artist and album in a
+ * pop-up for 5 seconds once the track plays. That is the EA Trax scene
+ * (0x45BAD0, PS2 CB3EATrax2dObject; one object, drawn by sub_0002DF00):
+ * each frame sub_0002EA40 takes the frame's time off the seconds left
+ * (+0x3C) and, at 0, clears the three string pointers (+0x40 name, +0x44
+ * artist, +0x48 album, UTF-16); new pointers slide a new pop-up in. The
+ * music manager's sub_001530D0 fills them, from the track's record (+0x540:
+ * string-table indices at +8 name, +0xC album, +0x10 artist) once the
+ * track's stream (+0x53C) plays, and sets 5 s (0x3B1694).
+ *
+ * A user soundtrack's song gets none of it: the track start (sub_001537C0)
+ * sends it to the player (sub_00155D60) with +0x565 = 1, "no pop-up", and
+ * it has no record nor stream there. So here the same three pointers and
+ * the 5 s are set when one of the folder's songs gives its first sound
+ * (m_process), to UTF-16 copies of its name as the title lists it, its
+ * artist tag and its album tag (else its soundtrack's name). Like the
+ * title's own: not with the music volume at 0 (sub_001537C0 sets +0x565 =
+ * volume <= 0). The PAL-ENSV addresses are checked (tools/region/xbemap.py);
+ * the PAL ones take the shift of their neighbours (0x45BAD0, 0x4AE1FC: +0x320).
+ */
+#define EATRAX_SCENE    BO3_VA(0x0045BAD0u, 0x0045BDF0u, 0x0045BE90u)
+#define POP_LEFT        (EATRAX_SCENE + 0x3Cu)   /* float, seconds */
+#define POP_TITLE       (EATRAX_SCENE + 0x40u)
+#define POP_ARTIST      (EATRAX_SCENE + 0x44u)
+#define POP_ALBUM       (EATRAX_SCENE + 0x48u)
+#define MUSIC_VOLUME    BO3_VA(0x004AE1D5u, 0x004AE4F5u, 0x004AE595u)   /* int8, 0..10 steps of 5 */
+#define POP_SECONDS     5.0f
+#define POP_SETS        4                 /* a new pop-up's strings never overwrite the one going out */
+#define POP_SET_BYTES   (3u * XST_NAME_UNITS * 2u)
+static uint32_t s_pop_text;               /* POP_SETS sets of three, in the title's heap; 0: none yet */
+static unsigned s_pop_next;
 
 /* ── the title's music manager ─────────────────────────────────────── */
 
@@ -98,6 +139,13 @@ static int title_on_ea_trax(void)
 /* BO-230, custom music at start (below, bo3_soundtrack_start_source). */
 static bo3_start_state s_start;        /* soundtrack_start.h */
 #endif
+/* The mix with EA GAMES TRAX (audio.custom_music_at_start = "mix"; below,
+ * "Mix with EA GAMES TRAX"). s_mix_next: the source a song's end chose,
+ * put in place at the manager's next frame; -1 none. */
+static int s_mix;
+static volatile int32_t s_mix_next = -1;
+static int s_mix_inside;                  /* the port's own call of the title's music start */
+static int32_t mix_choose(void);
 
 /* What the last change came to, for the line under the overlay's row.
  * NOTE_HELD: read, and held back while a soundtrack of the folder in use is
@@ -330,8 +378,10 @@ void bo3_soundtrack_init(void)
         fprintf(stderr, "[SOUNDTRACK] the folder could not be read now: custom music is off\n");
 #ifdef XBOXRECOMP_HAVE_OVERLAY
     /* BO-230: with a folder, the setting on, the start switch waits for the
-     * title's first music start (bo3_soundtrack_start_source). */
+     * title's first music start (bo3_soundtrack_start_source). The mix is
+     * the same choice's third value, read now too (the row says NEXT START). */
     s_start.pending = dir && *dir && xbox_SettingValue(XS_AUDIO_CUSTOM_AT_START) != 0.0;
+    s_mix = dir && *dir && xbox_SettingValue(XS_AUDIO_CUSTOM_AT_START) == 2.0;
 #endif
 #ifdef XBOXRECOMP_HAVE_OVERLAY
     xbox_OverlaySetMusicFolder(&k_folder_ops);
@@ -499,6 +549,46 @@ static void m_get_status(void)
     ret(S_OK, 8);
 }
 
+static uint32_t pop_put(uint32_t at, const uint16_t *text)
+{
+    unsigned k;
+    for (k = 0; k < XST_NAME_UNITS - 1 && text[k]; k++)
+        MEM16(at + 2u * k) = text[k];
+    MEM16(at + 2u * k) = 0;
+    return at;
+}
+
+static void pop_log(char *out, size_t n, const uint16_t *text)
+{
+    size_t k;
+    for (k = 0; k + 1 < n && k < XST_NAME_UNITS && text[k]; k++)
+        out[k] = text[k] < 0x80 ? (char)text[k] : '?';
+    out[k] = 0;
+}
+
+/* The pop-up for the song of slot i, which has just given its first sound
+ * (the title's thread: the scene's tick runs there too). */
+static void popup_show(int i)
+{
+    uint32_t set;
+    float left = POP_SECONDS;
+    uint32_t bits;
+    char t[XST_NAME_UNITS], a[XST_NAME_UNITS];
+
+    s_slot[i].popup = 0;
+    if (!s_pop_text || (int8_t)MEM8(MUSIC_VOLUME) <= 0)
+        return;
+    set = s_pop_text + (s_pop_next++ % POP_SETS) * POP_SET_BYTES;
+    MEM32(POP_TITLE) = pop_put(set, s_slot[i].title);
+    MEM32(POP_ARTIST) = pop_put(set + XST_NAME_UNITS * 2u, s_slot[i].artist);
+    MEM32(POP_ALBUM) = pop_put(set + XST_NAME_UNITS * 4u, s_slot[i].album);
+    memcpy(&bits, &left, sizeof bits);
+    MEM32(POP_LEFT) = bits;
+    pop_log(t, sizeof t, s_slot[i].title);
+    pop_log(a, sizeof a, s_slot[i].artist);
+    fprintf(stderr, "[SOUNDTRACK] EA TRAX pop-up: \"%s\" by \"%s\"\n", t, a);
+}
+
 /* Process(this, input, output): XMEDIAPACKET { buffer, max size, -> completed
  * size, -> status, ... }. Whole packets until the song ends (its last one
  * padded with silence: the title submits every packet at full size), then 0
@@ -521,6 +611,10 @@ static void m_process(void)
             if (got) {
                 memset((char *)pcm + got * 4, 0, max - got * 4);
                 bytes = max;
+                if (s_mix_next >= 0)
+                    s_slot[i].popup = 0;  /* the mix stops it at the next frame: not worth a pop-up */
+                else if (s_slot[i].popup)
+                    popup_show(i);
             }
         }
         if (done)
@@ -573,10 +667,23 @@ bo3_guest_fn bo3_soundtrack_lookup(uint32_t xbox_va)
 #define MGR_EA_FLAG   0x538u             /* this source is EA GAMES TRAX */
 #define MGR_SONGS     0x4E8u             /* its number of tracks */
 
+static int mix_song_end(int on_ea);
+static uint32_t mix_rand(void);
+
+/* sub_001537C0's call at the end (or skip) of an EA GAMES TRAX track: the
+ * manager's update (sub_00152F30) found the track's stream done, released
+ * it (sub_00153310: state 6, stopped) and asks for the next one. */
+#define RET_EA_TRACK_END    BO3_VA(0x0015308Eu, 0x0015332Eu, 0x001533CEu)
 
 void bo3_soundtrack_start_track(bo3_guest_fn title_fn)
 {
     uint32_t mgr = g_edi, index = g_eax, count;
+
+    /* The mix: the next song comes from the soundtrack. The title's own
+     * next track is not started; the music stays stopped until the switch
+     * at the manager's next frame (bo3_soundtrack_music_frame). */
+    if (s_mix && MEM32(g_esp) == RET_EA_TRACK_END && MEM8(mgr + MGR_EA_FLAG) != 0 && mix_song_end(1))
+        return;
     if (index != 0xFFFFFFFFu && MEM8(mgr + MGR_EA_FLAG) != 0) {
         count = MEM32(mgr + MGR_SONGS);
         if (count && index >= count) {
@@ -589,6 +696,15 @@ void bo3_soundtrack_start_track(bo3_guest_fn title_fn)
                         (unsigned)index, (unsigned)count, (unsigned)g_eax);
             }
         }
+    }
+    /* The mix's own switch: the first song of the source switched to is a
+     * random one of it (the title would take the one after the index of
+     * the list it left, so songs of either would come in order). A custom
+     * list shorter than the index the title gives is covered too. */
+    if (s_mix_inside && index != 0xFFFFFFFFu) {
+        count = MEM32(mgr + MGR_SONGS);
+        if (count)
+            g_eax = mix_rand() % count;
     }
     title_fn();
 }
@@ -653,6 +769,10 @@ static void remember_source(int32_t source)
 void bo3_soundtrack_start_source(bo3_guest_fn title_fn)
 {
     held_folder_in(0);
+    /* A music start of the title's own (a race's, a menu's) replaces a mix
+     * switch still waiting for the next frame: it draws its own. */
+    if (!s_mix_inside)
+        s_mix_next = -1;
 #ifdef XBOXRECOMP_HAVE_OVERLAY
     /* Only with a library in use and the manager counting it: the count is
      * the title's once its music manager is set up, and the scan can end
@@ -660,8 +780,9 @@ void bo3_soundtrack_start_source(bo3_guest_fn title_fn)
     if (s_on && manager_set_up()) {
         uint32_t mgr = MEM32(g_esp + 4);
         int32_t cur = (int32_t)MEM32(mgr + MGR_SOURCE_CHOSEN), source = cur;
+        bo3_start_action act = bo3_start_step(&s_start, cur, start_target, &source);
 
-        switch (bo3_start_step(&s_start, cur, start_target, &source)) {
+        switch (act) {
         case BO3_START_SWITCH: {
             char name[96] = "";
             xbox_SoundtrackNameOf(source - 1, name, sizeof name);
@@ -680,8 +801,147 @@ void bo3_soundtrack_start_source(bo3_guest_fn title_fn)
         default:
             break;
         }
+        /* The mix: every music start the title makes (the game's start, a
+         * race's, the menus' after it) draws its source, but for the
+         * player's own pick in the EA GAMES TRAX screen, which plays as
+         * picked, and the mix's own switch (bo3_soundtrack_music_frame). */
+        if (s_mix && !s_mix_inside && act != BO3_START_REMEMBER) {
+            int32_t src = mix_choose();
+            if (src != (int32_t)MEM32(mgr + MGR_SOURCE_CHOSEN))
+                fprintf(stderr, "[SOUNDTRACK] mix: this music start plays %s\n",
+                        src ? "the soundtrack" : "EA GAMES TRAX");
+            MEM32(mgr + MGR_SOURCE_CHOSEN) = (uint32_t)src;
+            s_start.seen = src;
+        }
     }
 #endif
+    title_fn();
+}
+
+/* ── Mix with EA GAMES TRAX ────────────────────────────────────────── */
+
+/*
+ * audio.custom_music_at_start = "mix": songs of the custom soundtrack the
+ * player last picked (the first until a pick, as for the start switch) and
+ * of EA GAMES TRAX, at random, every song as likely as any other: the
+ * soundtrack's N songs against EA GAMES TRAX's 44 (0x3EC450).
+ *
+ * The title plays one source at a time and goes on in it at a song's end:
+ *
+ *   EA GAMES TRAX    the manager's update (sub_00152F30) finds the track's
+ *                    stream done, releases it (sub_00153310: state 6) and
+ *                    starts the next track (sub_00153660, sub_001537C0 from
+ *                    0x153089; the skip ends there too)
+ *   a soundtrack     the player's update (sub_00155900) gets the decoder's
+ *                    last packet, closes the song (sub_00155C00) and asks
+ *                    for the next (sub_00153660, sub_00155D60 from 0x155B03)
+ *
+ * At each of those a draw says which source the next song is from. To stay
+ * in the source, the title goes on as always. To change, the source is put
+ * in place the way the EA GAMES TRAX screen does it, at the start of the
+ * manager's next frame (bo3_soundtrack_music_frame, outside the player's
+ * update): manager+0x568 = the source, then the title's own sub_00155420,
+ * which stops what plays, makes the source's descriptor and starts a track
+ * of it (made a random one, bo3_soundtrack_start_track). From EA GAMES TRAX
+ * the next track is not started at all (the music stays stopped for that
+ * frame); from a soundtrack the next song is asked for as always and
+ * stopped by the switch, without its pop-up.
+ *
+ * Every other music start of the title draws too (above), so the race's
+ * first song is as likely to be either.
+ */
+#define EA_TRACKS   44
+
+static uint32_t mix_rand(void)
+{
+    static uint32_t x;
+    if (!x)
+        x = (uint32_t)time(NULL) * 2654435761u ^ (uint32_t)clock() ^ 0x9E3779B9u;
+    if (!x)
+        x = 1;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return x;
+}
+
+/* The soundtrack mixed in, as a source (1..), 0 when there is none. */
+static int32_t mix_custom_source(void)
+{
+#ifdef XBOXRECOMP_HAVE_OVERLAY
+    int n = 0;
+    const char *name;
+
+    xbox_SoundtrackInfo(NULL, 0, &n, NULL);
+    name = xbox_SettingsText(SOUNDTRACK_KEY, NULL);
+    return bo3_held_target(n, name[0] ? xbox_SoundtrackIndexOfName(name) : -1) + 1;
+#else
+    return 0;
+#endif
+}
+
+/* The source of the next song: 0 EA GAMES TRAX, n the soundtrack. */
+static int32_t mix_choose(void)
+{
+    const xst_library *lib = xbox_SoundtrackLibrary();
+    int32_t c = mix_custom_source();
+    int songs = c >= 1 && lib && c <= lib->n_st ? lib->st[c - 1].count : 0;
+
+    return bo3_mix_pick_custom(mix_rand(), songs, EA_TRACKS) ? c : 0;
+}
+
+/* A song ended, of EA GAMES TRAX (on_ea) or of the soundtrack: 1 when the
+ * next one is the other's (s_mix_next set for the next frame). */
+static int mix_song_end(int on_ea)
+{
+    int32_t src;
+
+    if (!s_on || !manager_set_up() || s_mix_next >= 0)
+        return s_mix_next >= 0;
+    src = mix_choose();
+    if ((src != 0) != !!on_ea)
+        return 0;
+    s_mix_next = src;
+    fprintf(stderr, "[SOUNDTRACK] mix: the next song is from %s\n", src ? "the soundtrack" : "EA GAMES TRAX");
+    return 1;
+}
+
+/* sub_00155D60's call at the end of a soundtrack's song (the player's
+ * update, sub_00155900). */
+#define RET_CUSTOM_SONG_END BO3_VA(0x00155B08u, 0x00155DA8u, 0x00155E48u)
+
+void bo3_soundtrack_next_song(bo3_guest_fn title_fn)
+{
+    if (s_mix && MEM32(g_esp) == RET_CUSTOM_SONG_END && MEM8(MGR_ON_EA_TRAX) == 0)
+        mix_song_end(0);
+    title_fn();
+}
+
+/* The title's music start, as its screens call it: stdcall (manager). */
+extern void BO3_SUB(sub_00155420, sub_001556C0, sub_00155760)(void);
+
+void bo3_soundtrack_music_frame(bo3_guest_fn title_fn)
+{
+    int32_t src = s_mix_next;
+
+    if (src >= 0) {
+        s_mix_next = -1;
+        if (s_mix && s_on && manager_set_up()) {
+            uint32_t mgr = MUSIC_MANAGER;
+            uint32_t a = g_eax, c = g_ecx, d = g_edx, sp = g_esp;
+
+            MEM32(mgr + MGR_SOURCE_CHOSEN) = (uint32_t)src;
+#ifdef XBOXRECOMP_HAVE_OVERLAY
+            s_start.seen = src;           /* the mix's, not the player's pick */
+#endif
+            s_mix_inside = 1;
+            PUSH32(g_esp, mgr);
+            PUSH32(g_esp, 0);             /* the return address */
+            BO3_SUB(sub_00155420, sub_001556C0, sub_00155760)();
+            s_mix_inside = 0;
+            g_eax = a; g_ecx = c; g_edx = d; g_esp = sp;
+        }
+    }
     title_fn();
 }
 
@@ -717,6 +977,15 @@ void bo3_soundtrack_create_decoder(bo3_guest_fn title_fn)
         title_fn();
         return;
     }
+    /* The EA TRAX pop-up's text, once a run: in the title's heap, as the
+     * title's own strings are (the scene keeps the pointers). */
+    if (!s_pop_text) {
+        PUSH32(g_esp, WMA_HEAP_TAG);
+        PUSH32(g_esp, POP_SETS * POP_SET_BYTES);
+        PUSH32(g_esp, 0);
+        BO3_SUB(sub_001D2879, sub_001D2B99, sub_001D2C39)();
+        s_pop_text = g_eax;
+    }
     /* A file that would not open still gets its object: one that is at its
      * end at once, so the title moves on to the next song. */
     for (i = 0; i < SLOTS && s_slot[i].used; i++)
@@ -738,6 +1007,13 @@ void bo3_soundtrack_create_decoder(bo3_guest_fn title_fn)
     }
     s_slot[i].used = 1;
     s_slot[i].stream = stream;
+    {
+        uint16_t st_name[XST_NAME_UNITS] = { 0 };
+        s_slot[i].popup = stream && xbox_SoundtrackHandleTags(MEM32(desc + 4), s_slot[i].title, s_slot[i].artist,
+                                                              s_slot[i].album, st_name);
+        if (!s_slot[i].album[0])          /* no album tag: the soundtrack's name, the folder's */
+            memcpy(s_slot[i].album, st_name, sizeof st_name);
+    }
     MEM32(obj) = obj + OBJ_VTABLE;
     MEM32(obj + 4) = OBJ_MARK;
     MEM32(obj + 8) = (uint32_t)i;

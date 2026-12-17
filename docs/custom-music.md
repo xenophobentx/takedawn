@@ -38,8 +38,19 @@ start" below for what the port does about that).
 With a folder set, the game starts on the custom soundtrack you last chose in
 Driver Details > Settings > EA GAMES TRAX, with no visit to that screen. The
 Audio page has the row **Custom music at start** under "Custom music folder"
-(`audio.custom_music_at_start`, on by default; greyed out while no folder is
-set; the row's hint says why).
+(`audio.custom_music_at_start`; greyed out while no folder is set; the row's
+hint says why), with three choices:
+
+| Choice | In settings.toml | What plays |
+|---|---|---|
+| Off | `"off"` | EA GAMES TRAX at start, as the original does |
+| Last soundtrack (default) | `"last"` | the soundtrack you last chose, from the start (below) |
+| Mix with EA GAMES TRAX | `"mix"` | songs of that soundtrack and of EA GAMES TRAX at random (see "Mix with EA GAMES TRAX" below) |
+
+It was a switch until the mix came: a file's `true` / `false` still reads as
+Last soundtrack / Off, and `RECOMP_AUDIO_CUSTOM_AT_START` takes `1`, `0` or
+`mix`. Read at start: a change shows after a restart (the row says NEXT
+START).
 
 - The soundtrack you confirm in the game's screen (A) is remembered by name in
   settings.toml as `audio.custom_music_soundtrack`. Confirming EA GAMES TRAX
@@ -55,8 +66,46 @@ set; the row's hint says why).
   and random order work as they did. A choice made in the screen before that
   point wins and is remembered. A folder chosen in the overlay while the game
   runs is not switched to: that is not a start.
-- Off (`audio.custom_music_at_start = false`) or no folder: the title starts
+- Off (`audio.custom_music_at_start = "off"`) or no folder: the title starts
   on EA GAMES TRAX, as before.
+
+## Mix with EA GAMES TRAX
+
+With `audio.custom_music_at_start = "mix"` the music comes from two sources,
+at random: the soundtrack you last chose in the game's screen (the first
+until you choose; choosing EA GAMES TRAX there keeps the mix on with the
+first soundtrack) and EA GAMES TRAX. Every song is as likely as any other:
+a soundtrack of N songs plays about N in N + 44 of the time (EA GAMES TRAX
+has 44 tracks). The EA TRAX pop-up shows for both.
+
+- At the end of each song (an EA GAMES TRAX track's end or skip, or the end
+  of one of your songs) a draw picks the next song's source. Staying, the
+  game goes on as it does. Changing, the switch happens at the music
+  manager's next frame, the way the game's own EA GAMES TRAX screen does it
+  (the manager's chosen source, then the title's music start,
+  sub_00155420), and the first song of the new source is a random one of it.
+- Every other music start of the game (the start, a race's, the menus' after
+  it) draws its source too. A choice you confirm in the EA GAMES TRAX screen
+  plays as chosen; the mix goes on after that song.
+- The game's random order (Y in the screen) applies within a source.
+
+From the code (NTSC-U; the PAL twins are in the recomp_manual files):
+
+| what | where |
+|---|---|
+| the music manager's update, once a frame (eax = manager): an EA track's end, at 0x15303B: release, next index, start | sub_00152F30; its call of sub_001537C0 returns to 0x15308E |
+| the player's update: a song's last packet, close, next index, ask for it | sub_00155900; its call of sub_00155D60 returns to 0x155B08 |
+
+The port (`src/game/soundtrack.c`, "Mix with EA GAMES TRAX"): sub_001537C0
+and sub_00155D60 tell those two calls from the others by their return
+address and draw there. From EA GAMES TRAX the next track is then not
+started (the stream is released already: the manager is in its stopped
+state, 6, for that frame); from a soundtrack the next song is asked for as
+always and stopped by the switch, with no pop-up. sub_00152F30 (wrapped)
+puts the change in place at its entry. The En/Es/Nl/Sv addresses were
+checked with tools/region/xbemap.py against that disc's executable; the
+Fr/De/It ones take the same shift (+0x2A0) as their neighbours, as the
+other wrapped functions of the music manager do.
 
 Whether the title remembers the choice (checked in its code, BO-230): it does
 not. The boot code clears the manager's chosen source (+0x568) to 0, EA GAMES
@@ -108,6 +157,12 @@ custom_music_dir = "/Users/you/Music/Driving"
 - Songs are listed in natural order of file name and named by their title
   tag, else the file name. Names are cut at 31 characters and kept to
   Latin-1, as far as the title's font goes: "ő" shows as "ö".
+- When one of your songs starts, the game's EA TRAX pop-up shows it for 5
+  seconds, as it does for its own tracks: the song's name as listed, its
+  artist tag, and its album tag (else the soundtrack's name). mp3 (ID3v2),
+  flac and ogg tags are read; on macOS the system's too (m4a). wav files
+  have none: the pop-up shows the name only. As with EA GAMES TRAX, there is
+  no pop-up with the music volume at 0. See "The EA TRAX pop-up" below.
 - At start the folder is read before the title boots (10 000 small files:
   0.3 s on the Mac it was measured on).
 
@@ -321,6 +376,32 @@ two skips; in 5.1 and with split-screen music on by default
 (`SPEAKERS=stereo`, `SPLIT_MUSIC=0` for the others). It fails on a fault, a
 dead game, or no song of the folder opened where one must be.
 
+## The EA TRAX pop-up
+
+The title's pop-up is the EA Trax scene (0x45BAD0; its one object is drawn by
+sub_0002DF00, PS2 CB3EATrax2dObject). Each frame sub_0002EA40 takes the
+frame's time off the seconds left (+0x3C) and, at 0, clears the three
+UTF-16 string pointers (+0x40 name, +0x44 artist, +0x48 album); a new
+pointer slides a new pop-up in. For EA GAMES TRAX the music manager's
+sub_001530D0 fills them from the track's record (manager+0x540: string-table
+indices at +8 name, +0xC album, +0x10 artist) once the track's stream
+(manager+0x53C) plays, and sets 5 s (0x3B1694).
+
+A user soundtrack's song never got there: the track start (sub_001537C0)
+hands it to the player (sub_00155D60) with manager+0x565 = 1 ("no pop-up"),
+and it has neither a record nor a stream at the manager. So the port sets
+the same three pointers and the 5 s itself (`popup_show` in
+`src/game/soundtrack.c`) when the song's decoder gives its first sound,
+with copies in the title's heap of the song's name, artist and album (the
+toolkit keeps the artist and album tags of each song since the scan:
+`xbox_SoundtrackHandleTags`). As the title does (sub_001537C0: +0x565 =
+music volume <= 0), not with the music volume (0x4AE1D5) at 0. The PAL
+addresses: on the En/Es/Nl/Sv disc checked with tools/region/xbemap.py
+(+0x3C0); on the Fr/De/It one the shift of their neighbours (0x45BAD0 and
+0x4AE1FC: +0x320).
+
+The log says `[SOUNDTRACK] EA TRAX pop-up: "<name>" by "<artist>"` each time.
+
 ## With the setting empty
 
 - `bo3_soundtrack_init` only gives the overlay its row; no folder is read,
@@ -405,6 +486,10 @@ with a status line. The two ways that were weighed:
 - m4a outside macOS.
 - Real libraries: long playlists, odd tags, slow or network disks (the scan
   at start waits for the folder).
-- The EA GAMES TRAX pop-up did not show for a user's song in a race (the
-  title's own behaviour, as far as seen).
+- The EA TRAX pop-up for a user's song and the mix: not run on the PAL
+  discs (the En/Es/Nl/Sv addresses are checked against its executable, the
+  Fr/De/It ones are not), and the macOS tag read (m4a) not run.
+- The mix: whether the Black-button skip of one of your songs ends at the
+  same call as a song's end (0x155B03) is not checked; if not, a skip stays
+  in the soundtrack.
 - The shader pre-build's runs read the setting too; they need not.

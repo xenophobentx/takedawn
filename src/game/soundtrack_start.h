@@ -74,4 +74,16 @@ static inline bo3_start_action bo3_start_step(bo3_start_state *st, int32_t cur, 
     return BO3_START_NOTHING;
 }
 
+/* The mix with EA GAMES TRAX ("mix"): is the next song the soundtrack's?
+ * r: a random number; custom, ea: the songs of each. Every song as likely
+ * as any other: custom / (custom + ea). A soundtrack with no song: never. */
+static inline int bo3_mix_pick_custom(uint32_t r, int custom, int ea)
+{
+    if (custom <= 0)
+        return 0;
+    if (ea <= 0)
+        return 1;
+    return (int)(r % (uint32_t)(custom + ea)) < custom;
+}
+
 #endif /* BO3_SOUNDTRACK_START_H */
