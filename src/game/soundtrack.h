@@ -40,6 +40,16 @@ void bo3_soundtrack_start_track(bo3_guest_fn title_fn);
  * the remembered soundtrack before the title's own code reads the source.
  * With no folder it runs the title's body and nothing else. */
 void bo3_soundtrack_start_source(bo3_guest_fn title_fn);
+/* The mix with EA GAMES TRAX (audio.custom_music_at_start = "mix"): at the
+ * end of a song, the next one comes at random from the custom soundtrack or
+ * from EA GAMES TRAX. sub_00155D60, the player's "ask for song n" (eax = n,
+ * esi = the player): its call at the end of a soundtrack's song draws. And
+ * sub_00152F30, the music manager's update once a frame (eax = manager): a
+ * change the draw made is put in place at its entry, through the title's
+ * own music start. Without the mix both run the title's own and nothing
+ * else. */
+void bo3_soundtrack_next_song(bo3_guest_fn title_fn);
+void bo3_soundtrack_music_frame(bo3_guest_fn title_fn);
 /* recomp_lookup_manual: the methods of that decoder object, called through
  * its vtable; NULL for every other address. */
 bo3_guest_fn bo3_soundtrack_lookup(uint32_t xbox_va);

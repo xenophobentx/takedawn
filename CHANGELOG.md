@@ -4,6 +4,23 @@ What changed in each release of Takedawn, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Major releases carry
 a codename, a song title from the game's soundtrack.
 
+## Unreleased
+
+### Added
+
+- Custom music: the EA TRAX pop-up now shows your own songs too, when each
+  one starts: its name, its artist and its album (from the file's tags; the
+  soundtrack's name when there is no album tag), for 5 seconds, as for the
+  game's own tracks. Needs the toolkit's `xbox_SoundtrackHandleTags`. See
+  docs/custom-music.md.
+- Custom music: Audio > Custom music at start has a third choice, **Mix with
+  EA GAMES TRAX**: songs of your last chosen soundtrack and of the game's
+  own music play at random, one after the other, every song as likely as
+  any other. The row is now a choice (Off, Last soundtrack, Mix with EA
+  GAMES TRAX); a settings file's `true` / `false` still reads as Last
+  soundtrack / Off. Needs the toolkit's choice for that setting. See
+  docs/custom-music.md.
+
 ## 0.3.1 "Sing Along Forever"
 
 Saves and settings from 0.3.0 carry over.
