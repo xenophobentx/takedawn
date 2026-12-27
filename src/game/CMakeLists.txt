@@ -44,6 +44,7 @@ if(ANDROID)
         soundtrack.c
         dsound_notify.c
         soundbank.c
+        soundstream.c
         traffic_bp.c
         hirefresh.c
         hraudit.c
@@ -114,6 +115,7 @@ add_executable(burnout3
     soundtrack.c
     dsound_notify.c
     soundbank.c
+    soundstream.c
     traffic_bp.c
     hirefresh.c
     hraudit.c
