@@ -12,6 +12,7 @@
 #include "../soundtrack.h"
 #include "../dsound_notify.h"
 #include "../soundbank.h"
+#include "../soundstream.h"
 #include "../traffic_bp.h"
 #include "../hirefresh.h"
 
@@ -36,6 +37,14 @@ void sub_002FAE8F(void) { bo3_dsound_voice_done(sub_002FAE8F_gen); }   /* NTSC-U
 extern void sub_001F6930_gen(void);
 
 void sub_001F6930(void) { bo3_wave_dict_count(sub_001F6930_gen); }   /* NTSC-U sub_001F65A0 */
+
+/* A streamer slot's WBND bank header overwritten before its parse (the Crash
+ * Nav crash): NTSC-U sub_001CE500. The PAL-ENSV address is the NTSC-U one
+ * +0x3C0, the shift the mapped functions around it have (sub_001CA530 ->
+ * sub_001CA8F0, sub_001D0554 -> sub_001D0914). */
+extern void sub_001CE8C0_gen(void);
+
+void sub_001CE8C0(void) { bo3_soundstream_pump(sub_001CE8C0_gen); }   /* NTSC-U sub_001CE500 */
 
 /* A traffic car out of the collision broadphase (BO-346): NTSC-U sub_00111680. */
 extern void sub_00111A80_gen(void);

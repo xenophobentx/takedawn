@@ -273,6 +273,15 @@ extern void sub_001F65A0_gen(void);
 
 void sub_001F65A0(void) { bo3_wave_dict_count(sub_001F65A0_gen); }
 
+/* A streamer slot's WBND bank header overwritten before its parse
+ * (../soundstream.c): the 2048-byte header buffer is checked against the
+ * bank file and restored before the title's parser runs. */
+#include "../soundstream.h"
+
+extern void sub_001CE500_gen(void);
+
+void sub_001CE500(void) { bo3_soundstream_pump(sub_001CE500_gen); }
+
 /* A traffic car out of the collision broadphase (BO-346, ../traffic_bp.c):
  * by its own slot, or not at all when it has none, never by a handle that
  * is not its slot (the axis lists' search has no end). */
